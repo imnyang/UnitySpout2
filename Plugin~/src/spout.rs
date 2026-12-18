@@ -54,8 +54,8 @@ unsafe fn read_set(buf: *const u8, max: usize) -> BTreeSet<Vec<u8>> {
     let mut set = BTreeSet::new();
     for i in 0..max {
         let slot = std::slice::from_raw_parts(buf.add(i * MAX_NAME_LEN), MAX_NAME_LEN);
-        if slot[0] == 0 || slot[0] > 127 {
-            break; // the original stops at a null (or negative `char`) first byte
+        if slot[0] == 0 {
+            break; // end of list. (The original also stopped at bytes >= 0x80 via signed `char`.)
         }
         let len = slot.iter().position(|&b| b == 0).unwrap_or(MAX_NAME_LEN);
         set.insert(slot[..len].to_vec());
