@@ -1,12 +1,13 @@
 # UnitySpout2
 
-Spout2 sender plugin for Unity. It shares Unity textures with other applications
-(OBS via the Spout2 plugin, TouchDesigner, Resolume, etc.) through GPU shared
-memory on Windows.
+Spout2 sender and receiver for Unity. It shares textures between Unity and
+other applications (OBS via the Spout2 plugin, TouchDesigner, Resolume, etc.)
+through GPU shared memory on Windows, in both directions.
 
 - Windows only, Direct3D 11 and Direct3D 12 (D3D12 goes through D3D11On12)
 - GPU texture sharing without CPU readback or video encoding
-- Sender and receiver
+- Send a camera or texture to other apps, or receive their output in Unity
+- Ready-made components, or plain C# classes for scripting
 - No dependency other than system DLLs; the native plugin statically links its
   C runtime
 
@@ -22,24 +23,25 @@ Add the git URL to `Packages/manifest.json`:
 }
 ```
 
-## Usage
+On Unity 6 the default graphics API is Direct3D 12, which is supported. Other
+graphics APIs (Vulkan, OpenGL) are not.
 
-### Components
+## Components
 
-Add **Spout > Spout Sender** or **Spout > Spout Receiver** to any `GameObject`
-(Add Component menu).
+Add them to any `GameObject` from the Add Component menu (**Spout**).
 
-- `SpoutSenderComponent` sends a `Camera` (a render texture is created and
-  assigned if the camera has none) or any `Texture`. Set the sender name in the
-  inspector.
-- `SpoutReceiverComponent` receives a sender by name, or the active sender if
-  the name is empty. The frame is available as `ReceivedTexture`, and can be
-  shown on a `Renderer` (material property) or copied into a `RenderTexture`.
+| Component | Does |
+|---|---|
+| Spout Sender | Sends a `Camera` (a render texture is created and assigned if the camera has none) or any `Texture`. Set the sender name in the inspector. |
+| Spout Receiver | Receives a sender by name, or the active sender if the name is empty. The frame is available as `ReceivedTexture`, and can be shown on a `Renderer` (material property) or copied into a `RenderTexture`. |
 
-### Scripting
+## Scripting
 
 `SpoutSender` and `SpoutReceiver` are plain C# classes; they don't need a
-`GameObject`.
+`GameObject`. Both are `IDisposable`: call `Dispose()` explicitly, the
+finalizer only warns on leaks.
+
+### Sending
 
 ```csharp
 using System.Collections;
@@ -75,6 +77,10 @@ public class SenderExample : MonoBehaviour
 }
 ```
 
+The texture format should be `ARGB32` / `R8G8B8A8` (`R8G8B8A8_UNORM`).
+
+### Receiving
+
 ```csharp
 using UnitySpout2;
 using UnityEngine;
@@ -102,17 +108,17 @@ public class ReceiverExample : MonoBehaviour
 }
 ```
 
-`SpoutReceiver.GetSenderNames()` lists the senders that are running.
+- `IsConnected` and `SenderName` tell whether a sender was found.
+- `Texture` is allocated to match the sender (`R8G8B8A8`, `B8G8R8A8`, 16/32-bit
+  float, `R10G10B10A2` and `R16G16B16A16` are supported), so read it every
+  frame instead of caching it. It keeps the last frame when the sender goes away.
+- `SpoutReceiver.GetSenderNames()` lists the senders that are running.
 
-Notes:
+### Notes
 
-- Sender textures should be `ARGB32` / `R8G8B8A8` (`R8G8B8A8_UNORM`).
-- A receiver allocates `Texture` to match the sender (`R8G8B8A8`, `B8G8R8A8`,
-  16/32-bit float, `R10G10B10A2` and `R16G16B16A16` are supported).
 - Sender names are ANSI strings, as in other Spout applications.
-- On unsupported platforms or graphics APIs the sender or receiver remains
+- On unsupported platforms or graphics APIs a sender or receiver remains
   unavailable (`IsAvailable == false`) and logs the unsupported environment.
-- `Dispose()` must be called explicitly; the finalizer only warns on leaks.
 
 ## Building the native plugin
 
