@@ -6,7 +6,7 @@ memory on Windows.
 
 - Windows only, Direct3D 11 and Direct3D 12 (D3D12 goes through D3D11On12)
 - GPU texture sharing without CPU readback or video encoding
-- Sender only
+- Sender and receiver
 - No dependency other than system DLLs; the native plugin statically links its
   C runtime
 
@@ -24,7 +24,22 @@ Add the git URL to `Packages/manifest.json`:
 
 ## Usage
 
-`SpoutSender` is a plain C# class; it doesn't need a `GameObject`.
+### Components
+
+Add **Spout > Spout Sender** or **Spout > Spout Receiver** to any `GameObject`
+(Add Component menu).
+
+- `SpoutSenderComponent` sends a `Camera` (a render texture is created and
+  assigned if the camera has none) or any `Texture`. Set the sender name in the
+  inspector.
+- `SpoutReceiverComponent` receives a sender by name, or the active sender if
+  the name is empty. The frame is available as `ReceivedTexture`, and can be
+  shown on a `Renderer` (material property) or copied into a `RenderTexture`.
+
+### Scripting
+
+`SpoutSender` and `SpoutReceiver` are plain C# classes; they don't need a
+`GameObject`.
 
 ```csharp
 using System.Collections;
@@ -60,11 +75,43 @@ public class SenderExample : MonoBehaviour
 }
 ```
 
+```csharp
+using UnitySpout2;
+using UnityEngine;
+
+public class ReceiverExample : MonoBehaviour
+{
+    SpoutReceiver _receiver;
+    public Renderer target;
+
+    void OnEnable()
+      => _receiver = new SpoutReceiver("My Sender"); // null or "" = active sender
+
+    void OnDisable()
+    {
+        _receiver?.Dispose();
+        _receiver = null;
+    }
+
+    void Update()
+    {
+        _receiver.Update(); // call once per frame
+        // The texture is reallocated when the sender changes size or format.
+        if (_receiver.Texture != null) target.material.mainTexture = _receiver.Texture;
+    }
+}
+```
+
+`SpoutReceiver.GetSenderNames()` lists the senders that are running.
+
 Notes:
 
-- The texture format should be `ARGB32` / `R8G8B8A8` (`R8G8B8A8_UNORM`).
-- On unsupported platforms or graphics APIs the sender remains unavailable
-  (`IsAvailable == false`) and logs the unsupported environment.
+- Sender textures should be `ARGB32` / `R8G8B8A8` (`R8G8B8A8_UNORM`).
+- A receiver allocates `Texture` to match the sender (`R8G8B8A8`, `B8G8R8A8`,
+  16/32-bit float, `R10G10B10A2` and `R16G16B16A16` are supported).
+- Sender names are ANSI strings, as in other Spout applications.
+- On unsupported platforms or graphics APIs the sender or receiver remains
+  unavailable (`IsAvailable == false`) and logs the unsupported environment.
 - `Dispose()` must be called explicitly; the finalizer only warns on leaks.
 
 ## Building the native plugin
