@@ -18,7 +18,7 @@ Add the git URL to `Packages/manifest.json`:
 ```json
 {
   "dependencies": {
-    "ng.imnya.unityspout2": "https://git.mizuki.guru/imnyang/UnitySpout2.git"
+    "ng.imnya.unityspout2": "https://github.com/imnyang/UnitySpout2.git"
   }
 }
 ```
