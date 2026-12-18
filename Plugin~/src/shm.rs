@@ -26,7 +26,7 @@ pub struct Guard<'a> {
 
 impl SharedMemory {
     /// Create a segment, or attach to an existing one (its size is kept).
-    pub fn create(name: &str, size: usize) -> Option<Self> {
+    pub fn create(name: &[u8], size: usize) -> Option<Self> {
         let cname = CString::new(name).ok()?;
         let name_ptr = PCSTR(cname.as_ptr() as *const u8);
         unsafe {
@@ -44,7 +44,7 @@ impl SharedMemory {
     }
 
     /// Attach to an existing segment only.
-    pub fn open(name: &str) -> Option<Self> {
+    pub fn open(name: &[u8]) -> Option<Self> {
         let cname = CString::new(name).ok()?;
         unsafe {
             let map =

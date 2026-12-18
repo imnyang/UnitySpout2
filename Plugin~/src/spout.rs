@@ -89,7 +89,7 @@ impl SenderNames {
 
     fn ensure_set(&mut self) -> bool {
         if self.names.is_none() {
-            self.names = SharedMemory::create("SpoutSenderNames", self.max_senders * MAX_NAME_LEN);
+            self.names = SharedMemory::create(b"SpoutSenderNames", self.max_senders * MAX_NAME_LEN);
         }
         self.names.is_some()
     }
@@ -99,7 +99,7 @@ impl SenderNames {
             return false;
         }
         if active.is_none() {
-            *active = SharedMemory::create("ActiveSenderName", MAX_NAME_LEN);
+            *active = SharedMemory::create(b"ActiveSenderName", MAX_NAME_LEN);
         }
         let Some(active) = active else { return false };
         let Some(g) = active.lock() else { return false };
@@ -122,12 +122,12 @@ impl SenderNames {
         let before = set.len();
         set.retain(|n| {
             self.senders.contains_key(n)
-                || std::str::from_utf8(n).ok().and_then(SharedMemory::open).is_some()
+                || SharedMemory::open(n).is_some()
         });
         set.len() != before
     }
 
-    pub fn register(&mut self, name: &str) -> bool {
+    pub fn register(&mut self, name: &[u8]) -> bool {
         if !self.ensure_set() {
             return false;
         }
@@ -138,12 +138,12 @@ impl SenderNames {
             if set.len() == max {
                 return true; // full: skip registration, same as the original
             }
-            let mut inserted = set.insert(name.as_bytes().to_vec());
+            let mut inserted = set.insert(name.to_vec());
             if !inserted {
                 if self.clean(&mut set) {
                     unsafe { write_set(&set, g.ptr(), max) };
                 }
-                inserted = set.insert(name.as_bytes().to_vec());
+                inserted = set.insert(name.to_vec());
             }
             if inserted {
                 unsafe { write_set(&set, g.ptr(), max) };
@@ -152,25 +152,25 @@ impl SenderNames {
         };
         if activate {
             // The sender set lock is released first: the active-sender map has its own mutex.
-            Self::set_active(&mut self.active, name.as_bytes());
+            Self::set_active(&mut self.active, name);
         }
         ok
     }
 
-    pub fn release(&mut self, name: &str) -> bool {
+    pub fn release(&mut self, name: &[u8]) -> bool {
         if name.is_empty() || !self.ensure_set() {
             return false;
         }
-        self.senders.remove(name.as_bytes());
+        self.senders.remove(name);
         let max = self.max_senders;
         let Some(g) = self.names.as_ref().and_then(|m| m.lock()) else { return false };
         let mut set = unsafe { read_set(g.ptr(), max) };
-        if !set.remove(name.as_bytes()) {
+        if !set.remove(name) {
             return false;
         }
         unsafe { write_set(&set, g.ptr(), max) };
         if let Some(first) = set.iter().next().cloned() {
-            let was_active = Self::get_active(&self.active).is_some_and(|a| a == name.as_bytes());
+            let was_active = Self::get_active(&self.active).is_some_and(|a| a == name);
             if was_active || set.len() == 1 {
                 Self::set_active(&mut self.active, &first);
             }
@@ -179,17 +179,17 @@ impl SenderNames {
     }
 
     /// Register the sender and publish its texture info.
-    pub fn create_sender(&mut self, name: &str, width: u32, height: u32, handle: isize, format: u32) -> bool {
+    pub fn create_sender(&mut self, name: &[u8], width: u32, height: u32, handle: isize, format: u32) -> bool {
         self.register(name);
-        if !self.senders.contains_key(name.as_bytes()) {
+        if !self.senders.contains_key(name) {
             match SharedMemory::create(name, std::mem::size_of::<SharedTextureInfo>()) {
                 Some(m) => {
-                    self.senders.insert(name.as_bytes().to_vec(), m);
+                    self.senders.insert(name.to_vec(), m);
                 }
                 None => return false,
             }
         }
-        let Some(g) = self.senders[name.as_bytes()].lock() else { return false };
+        let Some(g) = self.senders[name].lock() else { return false };
 
         let mut info = SharedTextureInfo {
             share_handle: handle as u32, // legacy 32-bit handle, as in Spout
@@ -216,32 +216,32 @@ mod tests {
     #[test]
     fn registry_roundtrip() {
         let mut a = SenderNames::new();
-        assert!(a.create_sender("rs-test-a", 640, 360, 0x1234, 28));
+        assert!(a.create_sender(b"rs-test-a", 640, 360, 0x1234, 28));
         let mut b = SenderNames::new();
-        assert!(b.create_sender("rs-test-b", 1, 2, 0x99, 28));
+        assert!(b.create_sender(b"rs-test-b", 1, 2, 0x99, 28));
 
         // Read back as an independent receiver would.
-        let names = SharedMemory::open("SpoutSenderNames").unwrap();
+        let names = SharedMemory::open(b"SpoutSenderNames").unwrap();
         let g = names.lock().unwrap();
         let set = unsafe { read_set(g.ptr(), read_max_senders()) };
         assert!(set.contains(&b"rs-test-a"[..]) && set.contains(&b"rs-test-b"[..]));
         drop(g);
 
-        let info_mem = SharedMemory::open("rs-test-a").unwrap();
+        let info_mem = SharedMemory::open(b"rs-test-a").unwrap();
         let g = info_mem.lock().unwrap();
         let info = unsafe { &*(g.ptr() as *const SharedTextureInfo) };
         assert_eq!((info.share_handle, info.width, info.height, info.format), (0x1234, 640, 360, 28));
         assert_ne!(info.description[0], 0, "host path recorded");
         drop(g);
 
-        let active = SharedMemory::open("ActiveSenderName").unwrap();
+        let active = SharedMemory::open(b"ActiveSenderName").unwrap();
         let g = active.lock().unwrap();
         let slot = unsafe { std::slice::from_raw_parts(g.ptr(), 9) };
         assert_eq!(slot, b"rs-test-b");
         drop(g);
 
-        assert!(b.release("rs-test-b"));
-        assert!(a.release("rs-test-a"));
+        assert!(b.release(b"rs-test-b"));
+        assert!(a.release(b"rs-test-a"));
         let g = names.lock().unwrap();
         let set = unsafe { read_set(g.ptr(), read_max_senders()) };
         assert!(!set.contains(&b"rs-test-a"[..]) && !set.contains(&b"rs-test-b"[..]));

@@ -1,6 +1,7 @@
 //! Spout2 sender plugin for Unity (D3D11, Windows).
 #![allow(non_snake_case)]
 
+mod d3d;
 mod sender;
 mod shm;
 mod spout;
@@ -17,7 +18,7 @@ const EVENT_CLOSE_SENDER: i32 = 1;
 // Layout must match UnitySpout2.EventData (Event.cs)
 #[repr(C)]
 struct EventData {
-    sender: *mut Sender,
+    instance: *mut c_void, // Sender or Receiver, depending on the event
     texture: *mut c_void, // ID3D11Resource
 }
 
@@ -36,12 +37,12 @@ extern "system" fn on_render_event(event_id: i32, event_data: *mut c_void) {
         return;
     }
     let data = unsafe { &*(event_data as *const EventData) };
-    if data.sender.is_null() {
+    if data.instance.is_null() {
         return;
     }
     match event_id {
-        EVENT_UPDATE_SENDER => unsafe { (*data.sender).update(data.texture) },
-        EVENT_CLOSE_SENDER => drop(unsafe { Box::from_raw(data.sender) }),
+        EVENT_UPDATE_SENDER => unsafe { (*(data.instance as *mut Sender)).update(data.texture) },
+        EVENT_CLOSE_SENDER => drop(unsafe { Box::from_raw(data.instance as *mut Sender) }),
         _ => {}
     }
 }
@@ -103,6 +104,6 @@ pub unsafe extern "system" fn CreateSender(name: *const c_char, width: i32, heig
     if name.is_null() {
         return std::ptr::null_mut();
     }
-    let name = CStr::from_ptr(name).to_string_lossy().into_owned();
+    let name = CStr::from_ptr(name).to_bytes().to_vec();
     Box::into_raw(Box::new(Sender::new(name, width.max(0) as u32, height.max(0) as u32)))
 }
