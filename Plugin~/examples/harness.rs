@@ -54,8 +54,48 @@ fn recv() {
     }
 }
 
+/// `send <dll> <seconds> [name]`: keep a sender alive with a known pattern.
+fn send() {
+    let dll = std::env::args().nth(2).expect("dll path");
+    let secs: u64 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(30);
+    let name = std::env::args().nth(4).unwrap_or("Harness Sender".into());
+    unsafe {
+        let lib = LoadLibraryA(PCSTR(format!("{dll}\0").as_ptr())).expect("load dll");
+        let p = |n: &str| GetProcAddress(lib, PCSTR(format!("{n}\0").as_ptr())).expect(n);
+        let create: extern "C" fn(*const u8, i32, i32) -> *mut c_void = std::mem::transmute(p("CreateSender"));
+        let get_cb: extern "C" fn() -> extern "C" fn(i32, *mut c_void) = std::mem::transmute(p("GetRenderEventCallback"));
+        let mut device = None;
+        let mut ctx = None;
+        D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), D3D11_CREATE_DEVICE_FLAG(0),
+            None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut ctx)).unwrap();
+        let (device, ctx) = (device.unwrap(), ctx.unwrap());
+        let (w, h) = (320u32, 180u32);
+        let desc = D3D11_TEXTURE2D_DESC { Width: w, Height: h, MipLevels: 1, ArraySize: 1,
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32, ..Default::default() };
+        // R = x, G = y, B = 0x40, A = 255
+        let pixels: Vec<u8> = (0..w * h).flat_map(|i| [(i % w) as u8, (i / w) as u8, 0x40, 0xFF]).collect();
+        let init = D3D11_SUBRESOURCE_DATA { pSysMem: pixels.as_ptr() as *const c_void, SysMemPitch: w * 4, SysMemSlicePitch: 0 };
+        let mut tex = None;
+        device.CreateTexture2D(&desc, Some(&init), Some(&mut tex)).unwrap();
+        let tex = tex.unwrap();
+        let cname = format!("{name}\0");
+        let sender = create(cname.as_ptr(), w as i32, h as i32);
+        let cb = get_cb();
+        let data = EventData { sender, texture: tex.as_raw() };
+        println!("sending '{name}' for {secs}s");
+        for _ in 0..secs * 30 {
+            cb(0, &data as *const _ as *mut c_void);
+            ctx.Flush();
+            std::thread::sleep(std::time::Duration::from_millis(33));
+        }
+        cb(1, &EventData { sender, texture: std::ptr::null_mut() } as *const _ as *mut c_void);
+    }
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("recv") { return recv(); }
+    if std::env::args().nth(1).as_deref() == Some("send") { return send(); }
     let dll = std::env::args().nth(1).expect("dll path");
     unsafe {
         let lib = LoadLibraryA(PCSTR(format!("{dll}\0").as_ptr())).expect("load dll");
