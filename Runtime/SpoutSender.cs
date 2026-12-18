@@ -59,7 +59,7 @@ public sealed class SpoutSender : IDisposable
         _event.IssuePluginEvent(EventID.UpdateSender);
     }
 
-    static bool CheckEnvironment()
+    internal static bool CheckEnvironment()
     {
         if (_loadFailed) return false;
 

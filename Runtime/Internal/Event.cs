@@ -5,14 +5,16 @@ using System;
 
 namespace UnitySpout2 {
 
-// Must match UnitySpout2::EventID (Event.h)
+// Must match the event IDs in Plugin~/src/lib.rs
 enum EventID
 {
     UpdateSender,
-    CloseSender
+    CloseSender,
+    UpdateReceiver,
+    CloseReceiver
 }
 
-// Layout must match UnitySpout2::EventData (Event.h)
+// Layout must match EventData in Plugin~/src/lib.rs
 [StructLayout(LayoutKind.Sequential)]
 struct EventData
 {
