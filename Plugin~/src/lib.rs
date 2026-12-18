@@ -2,10 +2,12 @@
 #![allow(non_snake_case)]
 
 mod d3d;
+mod receiver;
 mod sender;
 mod shm;
 mod spout;
 
+use receiver::{Receiver, ReceiverInfo};
 use sender::Sender;
 use std::ffi::{c_char, c_void, CStr};
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -14,6 +16,8 @@ use std::sync::Mutex;
 // Must match UnitySpout2.EventID (Event.cs)
 const EVENT_UPDATE_SENDER: i32 = 0;
 const EVENT_CLOSE_SENDER: i32 = 1;
+const EVENT_UPDATE_RECEIVER: i32 = 2;
+const EVENT_CLOSE_RECEIVER: i32 = 3;
 
 // Layout must match UnitySpout2.EventData (Event.cs)
 #[repr(C)]
@@ -43,6 +47,8 @@ extern "system" fn on_render_event(event_id: i32, event_data: *mut c_void) {
     match event_id {
         EVENT_UPDATE_SENDER => unsafe { (*(data.instance as *mut Sender)).update(data.texture) },
         EVENT_CLOSE_SENDER => drop(unsafe { Box::from_raw(data.instance as *mut Sender) }),
+        EVENT_UPDATE_RECEIVER => unsafe { (*(data.instance as *mut Receiver)).update(data.texture) },
+        EVENT_CLOSE_RECEIVER => drop(unsafe { Box::from_raw(data.instance as *mut Receiver) }),
         _ => {}
     }
 }
@@ -106,4 +112,64 @@ pub unsafe extern "system" fn CreateSender(name: *const c_char, width: i32, heig
     }
     let name = CStr::from_ptr(name).to_bytes().to_vec();
     Box::into_raw(Box::new(Sender::new(name, width.max(0) as u32, height.max(0) as u32)))
+}
+
+/// `name` may be null or empty to follow the active sender.
+#[no_mangle]
+pub unsafe extern "system" fn CreateReceiver(name: *const c_char) -> *mut Receiver {
+    let _guard = lock();
+    let name = if name.is_null() { Vec::new() } else { CStr::from_ptr(name).to_bytes().to_vec() };
+    Box::into_raw(Box::new(Receiver::new(name)))
+}
+
+/// Returns 1 while a sender is connected. Fills `out` either way.
+#[no_mangle]
+pub unsafe extern "system" fn GetReceiverInfo(receiver: *mut Receiver, out: *mut ReceiverInfo) -> i32 {
+    let _guard = lock();
+    if receiver.is_null() || out.is_null() {
+        return 0;
+    }
+    let info = (*receiver).query();
+    *out = info;
+    info.connected
+}
+
+/// Copies the connected sender's name into `buf`; returns its length, or 0.
+#[no_mangle]
+pub unsafe extern "system" fn GetReceiverSenderName(receiver: *mut Receiver, buf: *mut c_char, len: i32) -> i32 {
+    let _guard = lock();
+    if receiver.is_null() {
+        return 0;
+    }
+    match (*receiver).sender_name() {
+        Some(name) => write_cstr(&name, buf, len),
+        None => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn CountSenders() -> i32 {
+    let _guard = lock();
+    spout::Reader::new().list().len() as i32
+}
+
+/// Copies the name of sender `index` into `buf`; returns its length, or 0.
+#[no_mangle]
+pub unsafe extern "system" fn GetSenderName(index: i32, buf: *mut c_char, len: i32) -> i32 {
+    let _guard = lock();
+    let list = spout::Reader::new().list();
+    match usize::try_from(index).ok().and_then(|i| list.get(i)) {
+        Some(name) => write_cstr(name, buf, len),
+        None => 0,
+    }
+}
+
+unsafe fn write_cstr(s: &[u8], buf: *mut c_char, len: i32) -> i32 {
+    if buf.is_null() || len <= 0 {
+        return 0;
+    }
+    let n = s.len().min(len as usize - 1);
+    std::ptr::copy_nonoverlapping(s.as_ptr(), buf as *mut u8, n);
+    *buf.add(n) = 0;
+    n as i32
 }

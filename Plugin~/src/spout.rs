@@ -209,6 +209,56 @@ impl SenderNames {
     }
 }
 
+/// What a sender publishes about its shared texture.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct SenderInfo {
+    pub handle: u32,
+    pub width: u32,
+    pub height: u32,
+    pub format: u32,
+}
+
+/// Read the texture info from a sender's own map.
+pub fn read_info(mem: &SharedMemory) -> Option<SenderInfo> {
+    let g = mem.lock()?;
+    let info = unsafe { std::ptr::read(g.ptr() as *const SharedTextureInfo) };
+    Some(SenderInfo { handle: info.share_handle, width: info.width, height: info.height, format: info.format })
+}
+
+/// Read-only view of the sender list and the active sender.
+pub struct Reader {
+    max_senders: usize,
+    names: Option<SharedMemory>,
+    active: Option<SharedMemory>,
+}
+
+impl Reader {
+    pub fn new() -> Self {
+        Self { max_senders: read_max_senders(), names: None, active: None }
+    }
+
+    /// Sender names, sorted.
+    pub fn list(&mut self) -> Vec<Vec<u8>> {
+        if self.names.is_none() {
+            // Created when no sender ever existed; an existing map keeps its size.
+            self.names = SharedMemory::open(b"SpoutSenderNames")
+                .or_else(|| SharedMemory::create(b"SpoutSenderNames", self.max_senders * MAX_NAME_LEN));
+        }
+        let Some(g) = self.names.as_ref().and_then(|m| m.lock()) else { return Vec::new() };
+        unsafe { read_set(g.ptr(), self.max_senders) }.into_iter().collect()
+    }
+
+    pub fn active(&mut self) -> Option<Vec<u8>> {
+        if self.active.is_none() {
+            self.active = SharedMemory::open(b"ActiveSenderName");
+        }
+        let g = self.active.as_ref()?.lock()?;
+        let slot = unsafe { std::slice::from_raw_parts(g.ptr(), MAX_NAME_LEN) };
+        let len = slot.iter().position(|&b| b == 0).unwrap_or(MAX_NAME_LEN);
+        if len == 0 { None } else { Some(slot[..len].to_vec()) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
